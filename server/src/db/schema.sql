@@ -18,6 +18,15 @@ CREATE TABLE IF NOT EXISTS contact_groups (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS number_groups (
+  number_id INTEGER NOT NULL,
+  group_name TEXT NOT NULL,
+  PRIMARY KEY (number_id, group_name),
+  FOREIGN KEY (number_id) REFERENCES numbers(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_number_groups_group_name ON number_groups(group_name);
+
 CREATE TABLE IF NOT EXISTS audio_files (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -36,6 +45,8 @@ CREATE TABLE IF NOT EXISTS triggers (
   audio_file_id INTEGER,
   prompt_audio_id INTEGER,
   group_name TEXT DEFAULT 'all',
+  show_caller_id_name INTEGER DEFAULT 1,
+  caller_id_name TEXT,
   description TEXT,
   active INTEGER DEFAULT 1,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,

@@ -32,7 +32,7 @@ export default function Numbers() {
   // Modal states for Number Add/Edit
   const [formOpen, setFormOpen] = useState(false);
   const [editingNumber, setEditingNumber] = useState(null);
-  const [formData, setFormData] = useState({ name: '', number: '', group_name: 'Genel' });
+  const [formData, setFormData] = useState({ name: '', number: '', groups: ['Genel'] });
   const [formLoading, setFormLoading] = useState(false);
 
   // Delete states
@@ -59,10 +59,18 @@ export default function Numbers() {
   const contactNameId = useId();
   const contactPhoneId = useId();
   const contactPhoneHintId = useId();
-  const contactGroupId = useId();
+  const groupSelectHintId = useId();
   const newGroupNameId = useId();
   const newGroupDescId = useId();
   const csvTextareaId = useId();
+
+  function getContactGroups(num) {
+    if (Array.isArray(num?.groups) && num.groups.length > 0) {
+      return num.groups;
+    }
+    const single = num?.group_name || num?.group || 'Genel';
+    return [single];
+  }
 
   useEffect(() => {
     loadNumbers();
@@ -94,7 +102,7 @@ export default function Numbers() {
 
   function openAddModal() {
     setEditingNumber(null);
-    setFormData({ name: '', number: '', group_name: groups[0]?.name || 'Genel' });
+    setFormData({ name: '', number: '', groups: [groups[0]?.name || 'Genel'] });
     setFormOpen(true);
   }
 
@@ -103,9 +111,19 @@ export default function Numbers() {
     setFormData({
       name: num.name || '',
       number: num.number || num.phone || '',
-      group_name: num.group_name || num.group || 'Genel',
+      groups: getContactGroups(num),
     });
     setFormOpen(true);
+  }
+
+  function toggleFormGroup(groupName) {
+    setFormData((prev) => {
+      const exists = prev.groups.includes(groupName);
+      const nextGroups = exists
+        ? prev.groups.filter((g) => g !== groupName)
+        : [...prev.groups, groupName];
+      return { ...prev, groups: nextGroups };
+    });
   }
 
   async function handleSubmit(e) {
@@ -114,12 +132,17 @@ export default function Numbers() {
       toast.error(t('numbers.phoneRequiredError'));
       return;
     }
+    if (!formData.groups || formData.groups.length === 0) {
+      toast.error(t('numbers.groupRequiredError'));
+      return;
+    }
     setFormLoading(true);
     try {
       const payload = {
         name: formData.name.trim() || formData.number.trim(),
         number: formData.number.trim(),
-        group_name: formData.group_name || 'Genel',
+        groups: formData.groups,
+        group_name: formData.groups[0] || 'Genel',
       };
 
       if (editingNumber) {
@@ -131,6 +154,7 @@ export default function Numbers() {
       }
       setFormOpen(false);
       loadNumbers();
+      loadGroups();
     } catch (err) {
       toast.error(translateApiError(err, 'numbers.actionError'));
     } finally {
@@ -146,6 +170,7 @@ export default function Numbers() {
       toast.success(t('numbers.deletedSuccess'));
       setDeleteTarget(null);
       loadNumbers();
+      loadGroups();
     } catch (err) {
       toast.error(translateApiError(err, 'numbers.deleteError'));
     } finally {
@@ -217,12 +242,16 @@ export default function Numbers() {
 
     for (const line of lines) {
       let parts = [];
+      let rowDelimiter = ',';
       if (line.includes(';')) {
         parts = line.split(';');
+        rowDelimiter = ';';
       } else if (line.includes('\t')) {
         parts = line.split('\t');
+        rowDelimiter = '\t';
       } else {
         parts = line.split(',');
+        rowDelimiter = ',';
       }
 
       parts = parts.map((p) => p.trim().replace(/^["']|["']$/g, ''));
@@ -239,13 +268,20 @@ export default function Numbers() {
 
       const name = parts[0];
       const number = parts[1];
-      const group_name = parts[2] || 'Genel';
+      const rawGroupsField = parts.slice(2).join(',');
+      const groupParts = (rawGroupsField || 'Genel')
+        .split(rowDelimiter === ',' ? '|' : /[|,]/)
+        .map((g) => g.trim())
+        .filter(Boolean);
+      const uniqueGroups = Array.from(new Set(groupParts));
+      const rowGroups = uniqueGroups.length > 0 ? uniqueGroups : ['Genel'];
 
       if (number && /^[0-9+\-\s()]+$/.test(number)) {
         parsed.push({
           name: name || number,
           number: number.replace(/[\s()-]/g, ''),
-          group_name: group_name || 'Genel',
+          groups: rowGroups,
+          group_name: rowGroups[0],
         });
       }
     }
@@ -308,10 +344,18 @@ export default function Numbers() {
       !search ||
       (num.name || '').toLowerCase().includes(search.toLowerCase()) ||
       (num.number || num.phone || '').includes(search);
-    const grp = num.group_name || num.group || 'Genel';
-    const matchesGroup = !filterGroup || grp === filterGroup;
+    const contactGroups = getContactGroups(num);
+    const matchesGroup = !filterGroup || contactGroups.includes(filterGroup);
     return matchesSearch && matchesGroup;
   });
+
+  const availableGroupNames = Array.from(
+    new Set([
+      ...groups.map((g) => g.name).filter(Boolean),
+      'Genel',
+      ...formData.groups,
+    ])
+  );
 
   return (
     <div className="space-y-6">
@@ -461,7 +505,7 @@ export default function Numbers() {
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-slate-800">
                 {filteredNumbers.map((num) => {
-                  const grpName = num.group_name || num.group || 'Genel';
+                  const contactGroups = getContactGroups(num);
                   const isActive = num.active !== 0 && num.active !== false && num.status !== 'inactive';
                   const contactLabel = num.name || num.number || num.phone || '';
                   return (
@@ -473,10 +517,17 @@ export default function Numbers() {
                         {num.number || num.phone}
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-600 dark:text-slate-300">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-purple-50 dark:bg-purple-500/15 text-purple-700 dark:text-purple-300 rounded-md text-xs font-medium border border-purple-100 dark:border-purple-500/30">
-                          <Users aria-hidden="true" className="w-3 h-3" />
-                          {formatGroupName(grpName)}
-                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {contactGroups.map((grpName) => (
+                            <span
+                              key={grpName}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-purple-50 dark:bg-purple-500/15 text-purple-700 dark:text-purple-300 rounded-md text-xs font-medium border border-purple-100 dark:border-purple-500/30"
+                            >
+                              <Users aria-hidden="true" className="w-3 h-3" />
+                              {formatGroupName(grpName)}
+                            </span>
+                          ))}
+                        </div>
                       </td>
                       <td className="px-6 py-4">
                         <StatusBadge status={isActive ? 'active' : 'inactive'} />
@@ -587,36 +638,63 @@ export default function Numbers() {
               {t('numbers.phoneHint')}
             </p>
           </div>
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label htmlFor={contactGroupId} className="label mb-0">{t('numbers.groupSelectLabel')}</label>
+          <fieldset className="space-y-2.5 p-3.5 rounded-xl bg-gray-50 dark:bg-slate-800/60 border border-gray-200/80 dark:border-slate-700/70">
+            <legend className="px-1 text-sm font-medium text-gray-700 dark:text-slate-200">
+              {t('numbers.groupSelectLabel')}
+            </legend>
+
+            <div className="flex items-center justify-between gap-2">
+              <p id={groupSelectHintId} className="text-xs text-gray-500 dark:text-slate-400">
+                {t('numbers.groupSelectHint')}
+              </p>
               <button
                 type="button"
                 onClick={() => {
                   setFormOpen(false);
                   setGroupsModalOpen(true);
                 }}
-                className="text-xs text-brand-600 dark:text-brand-400 hover:underline"
+                className="text-xs text-brand-600 dark:text-brand-400 hover:underline whitespace-nowrap shrink-0"
               >
                 {t('numbers.newGroupLink')}
               </button>
             </div>
-            <select
-              id={contactGroupId}
-              value={formData.group_name}
-              onChange={(e) => setFormData({ ...formData, group_name: e.target.value })}
-              className="input"
+
+            <div
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-0.5"
+              aria-describedby={groupSelectHintId}
             >
-              {groups.map((g) => (
-                <option key={g.id || g.name} value={g.name}>
-                  {formatGroupName(g.name)}
-                </option>
-              ))}
-              {!groups.some((g) => g.name === 'Genel') && (
-                <option value="Genel">{formatGroupName('Genel')}</option>
-              )}
-            </select>
-          </div>
+              {availableGroupNames.map((groupName, idx) => {
+                const checkboxId = `${contactFormId}-group-${idx}`;
+                const checked = formData.groups.includes(groupName);
+                return (
+                  <div
+                    key={groupName}
+                    className={`flex items-center gap-2.5 px-3 py-2 min-h-[40px] rounded-lg border transition-colors ${
+                      checked
+                        ? 'bg-brand-50 dark:bg-brand-500/15 border-brand-300 dark:border-brand-500/50 text-brand-900 dark:text-brand-200'
+                        : 'bg-white dark:bg-slate-900 border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <input
+                      id={checkboxId}
+                      type="checkbox"
+                      name="groups"
+                      value={groupName}
+                      checked={checked}
+                      onChange={() => toggleFormGroup(groupName)}
+                      className="rounded w-4 h-4 shrink-0"
+                    />
+                    <label
+                      htmlFor={checkboxId}
+                      className="text-sm font-medium cursor-pointer flex-1 truncate"
+                    >
+                      {formatGroupName(groupName)}
+                    </label>
+                  </div>
+                );
+              })}
+            </div>
+          </fieldset>
         </form>
       </Modal>
 
@@ -831,7 +909,7 @@ export default function Numbers() {
                     <span>{row.name}</span>
                     <span className="font-semibold">{row.number}</span>
                     <span className="text-purple-700 dark:text-purple-300 font-sans">
-                      {formatGroupName(row.group_name)}
+                      {(row.groups || [row.group_name]).map((g) => formatGroupName(g)).join(', ')}
                     </span>
                   </div>
                 ))}

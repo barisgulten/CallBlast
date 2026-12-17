@@ -166,14 +166,42 @@ async function handleStasisStart(event, channel) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Originate a single outbound call through the CUCM trunk.
- * @param {string} number      Destination phone number
- * @param {string} callerId    Caller-ID to present
- * @param {string} blastId     Blast identifier (passed as appArgs)
- * @param {number} timeoutSec  Ring timeout in seconds before Asterisk gives up
- * @returns {Promise<object>}  The channel object
+ * Sanitize an outbound Caller ID display name so control/delimiter characters
+ * cannot break Asterisk's `"Name" <number>` syntax.
+ * @param {string|null} name
+ * @returns {string}
  */
-async function originateCall(number, callerId, blastId, timeoutSec = 30) {
+function sanitizeCallerIdName(name) {
+  if (!name) return '';
+  return String(name)
+    .replace(/["'<>\\\r\n\t\x00-\x1f\x7f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40);
+}
+
+/**
+ * Format an Asterisk ARI callerId string (`"Name" <number>` or `<number>`/`number`).
+ * @param {string}      callerId
+ * @param {string|null} [callerIdName=null]
+ * @returns {string}
+ */
+function formatCallerId(callerId, callerIdName = null) {
+  const safeNumber = String(callerId || '5555').replace(/[^0-9+*#]/g, '') || '5555';
+  const safeName = sanitizeCallerIdName(callerIdName);
+  return safeName ? `"${safeName}" <${safeNumber}>` : safeNumber;
+}
+
+/**
+ * Originate a single outbound call through the CUCM trunk.
+ * @param {string}      number              Destination phone number
+ * @param {string}      callerId            Caller-ID number to present
+ * @param {string}      blastId             Blast identifier (passed as appArgs)
+ * @param {number}      [timeoutSec=30]     Ring timeout in seconds before Asterisk gives up
+ * @param {string|null} [callerIdName=null] Optional Caller-ID display name
+ * @returns {Promise<object>}               The channel object
+ */
+async function originateCall(number, callerId, blastId, timeoutSec = 30, callerIdName = null) {
   if (!client || !connected) {
     throw new Error('ARI client is not connected');
   }
@@ -182,18 +210,20 @@ async function originateCall(number, callerId, blastId, timeoutSec = 30) {
   if (!safeNumber) {
     throw new Error(`Invalid destination number: "${number}"`);
   }
-  const safeCallerId = String(callerId || '5555').replace(/[^0-9+*#]/g, '') || '5555';
+  const formattedCallerId = formatCallerId(callerId, callerIdName);
   const safeTimeout = Math.max(5, Math.min(300, parseInt(timeoutSec, 10) || 30));
 
   const channelObj = await client.channels.originate({
     endpoint: `PJSIP/${safeNumber}@cucm-trunk`,
     app: 'callblast',
     appArgs: blastId,
-    callerId: safeCallerId,
+    callerId: formattedCallerId,
     timeout: safeTimeout,
   });
 
-  logger.debug(`Originated call to ${safeNumber} (timeout=${safeTimeout}s) – channel ${channelObj.id}`);
+  logger.debug(
+    `Originated call to ${safeNumber} (callerId=${formattedCallerId}, timeout=${safeTimeout}s) – channel ${channelObj.id}`
+  );
   return channelObj;
 }
 
@@ -279,6 +309,7 @@ module.exports = {
   connect,
   disconnect,
   originateCall,
+  formatCallerId,
   playAudio,
   hangupChannel,
   getAriClient,

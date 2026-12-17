@@ -1,5 +1,5 @@
 import { useState, useEffect, useId } from 'react';
-import { Radio, Plus, Edit2, Trash2, Phone, Volume2, Users, CheckCircle, XCircle, Headphones } from 'lucide-react';
+import { Radio, Plus, Edit2, Trash2, Phone, Volume2, Users, CheckCircle, XCircle, Headphones, Tag } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { get, post, put, del } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
@@ -22,6 +22,8 @@ export default function Triggers() {
     audio_file_id: '',
     prompt_audio_id: '',
     group_name: 'all',
+    show_caller_id_name: true,
+    caller_id_name: '',
     description: '',
     active: true,
   });
@@ -40,6 +42,10 @@ export default function Triggers() {
   const promptHintId = useId();
   const groupSelectId = useId();
   const groupHintId = useId();
+  const showCallerIdNameId = useId();
+  const showCallerIdNameHintId = useId();
+  const callerIdNameInputId = useId();
+  const callerIdNameHintId = useId();
   const descInputId = useId();
   const activeCheckboxId = useId();
 
@@ -74,6 +80,8 @@ export default function Triggers() {
       audio_file_id: audioFiles.length > 0 ? audioFiles[0].id : '',
       prompt_audio_id: '',
       group_name: 'all',
+      show_caller_id_name: true,
+      caller_id_name: '',
       description: '',
       active: true,
     });
@@ -88,6 +96,8 @@ export default function Triggers() {
       audio_file_id: trigger.audio_file_id || '',
       prompt_audio_id: trigger.prompt_audio_id || '',
       group_name: trigger.group_name || 'all',
+      show_caller_id_name: trigger.show_caller_id_name !== 0,
+      caller_id_name: trigger.caller_id_name || '',
       description: trigger.description || '',
       active: trigger.active === 1,
     });
@@ -227,6 +237,18 @@ export default function Triggers() {
                     <span className="text-xs text-gray-500 dark:text-slate-400">{t('triggers.triggerNumber')}</span>
                     <span className="font-mono font-bold text-brand-700 dark:text-brand-300 bg-brand-100/60 dark:bg-brand-500/20 px-2 py-0.5 rounded-md text-xs">
                       {trigger.number}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 text-gray-700 dark:text-slate-300">
+                    <Tag aria-hidden="true" className="w-4 h-4 text-sky-600 dark:text-sky-400 flex-shrink-0" />
+                    <span className="text-xs text-gray-500 dark:text-slate-400 flex-shrink-0">
+                      {t('triggers.callerIdDisplay')}
+                    </span>
+                    <span className="font-mono text-gray-800 dark:text-slate-200 truncate text-xs">
+                      {trigger.show_caller_id_name !== 0
+                        ? `"${(trigger.caller_id_name || trigger.name).trim()}" <${trigger.number}>`
+                        : trigger.number}
                     </span>
                   </div>
 
@@ -378,6 +400,66 @@ export default function Triggers() {
               {t('triggers.groupHint')}
             </p>
           </div>
+
+          <fieldset className="p-3.5 rounded-xl bg-gray-50 dark:bg-slate-800/60 border border-gray-200/80 dark:border-slate-700/70 space-y-3">
+            <legend className="px-1 text-xs font-semibold uppercase tracking-wider text-gray-600 dark:text-slate-300">
+              {t('triggers.callerIdFieldsetLegend')}
+            </legend>
+
+            <div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  id={showCallerIdNameId}
+                  name="show_caller_id_name"
+                  aria-describedby={showCallerIdNameHintId}
+                  checked={formData.show_caller_id_name}
+                  onChange={(e) => setFormData({ ...formData, show_caller_id_name: e.target.checked })}
+                  className="rounded text-brand-600 focus:ring-brand-500 w-4 h-4"
+                />
+                <label htmlFor={showCallerIdNameId} className="text-sm font-medium text-gray-700 dark:text-slate-200">
+                  {t('triggers.showCallerIdNameLabel')}
+                </label>
+              </div>
+              <p id={showCallerIdNameHintId} className="text-xs text-gray-500 dark:text-slate-400 mt-1">
+                {t('triggers.showCallerIdNameHint')}
+              </p>
+            </div>
+
+            {formData.show_caller_id_name && (
+              <div>
+                <label htmlFor={callerIdNameInputId} className="label">
+                  {t('triggers.callerIdNameLabel')}
+                </label>
+                <input
+                  id={callerIdNameInputId}
+                  name="caller_id_name"
+                  type="text"
+                  maxLength={40}
+                  aria-describedby={callerIdNameHintId}
+                  value={formData.caller_id_name}
+                  onChange={(e) => setFormData({ ...formData, caller_id_name: e.target.value })}
+                  className="input"
+                  placeholder={t('triggers.callerIdNamePlaceholder')}
+                />
+                <p id={callerIdNameHintId} className="text-xs text-gray-500 dark:text-slate-400 mt-1">
+                  {t('triggers.callerIdNameHint')}
+                </p>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 pt-1 text-xs text-gray-600 dark:text-slate-300">
+              <span className="font-medium text-gray-500 dark:text-slate-400">{t('triggers.callerIdPreviewLabel')}</span>
+              <code className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 font-mono text-gray-800 dark:text-slate-100 truncate">
+                {(() => {
+                  const previewNum = formData.number.trim() || '5555';
+                  if (!formData.show_caller_id_name) return previewNum;
+                  const previewName = (formData.caller_id_name || formData.name || 'Alarm').trim().slice(0, 40);
+                  return previewName ? `"${previewName}" <${previewNum}>` : previewNum;
+                })()}
+              </code>
+            </div>
+          </fieldset>
 
           <div>
             <label htmlFor={descInputId} className="label">{t('triggers.descriptionLabel')}</label>

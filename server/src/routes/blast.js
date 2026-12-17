@@ -1,7 +1,7 @@
 'use strict';
 
 const express = require('express');
-const { db } = require('../db/database');
+const { db, getActiveNumbersByGroup } = require('../db/database');
 const { authenticateToken } = require('../middleware/auth');
 const blaster = require('../services/blaster');
 const logger = require('../utils/logger');
@@ -14,16 +14,18 @@ router.use(authenticateToken);
 // ─────────────────────────────────────────────────────────────────────────────
 // POST /api/blast/start
 // Start a new blast.
-// Body: { audioId, groupName?, numberIds? }
+// Body: { audioId|audioFileId, groupName|group?, numberIds? }
 // ─────────────────────────────────────────────────────────────────────────────
 router.post('/start', async (req, res) => {
   try {
-    const { audioId, groupName, numberIds } = req.body;
+    const { audioId, audioFileId, groupName, group, numberIds } = req.body;
+    const resolvedAudioId = audioId || audioFileId;
+    const resolvedGroupName = groupName || group;
 
     // ── Resolve audio file ──────────────────────────────────────────────
     let audioFile;
-    if (audioId) {
-      audioFile = db.prepare('SELECT * FROM audio_files WHERE id = ?').get(audioId);
+    if (resolvedAudioId) {
+      audioFile = db.prepare('SELECT * FROM audio_files WHERE id = ?').get(resolvedAudioId);
       if (!audioFile) {
         return res.status(404).json({ error: 'Audio file not found.' });
       }
@@ -44,10 +46,8 @@ router.post('/start', async (req, res) => {
           `SELECT * FROM numbers WHERE id IN (${placeholders}) AND active = 1`
         )
         .all(...numberIds);
-    } else if (groupName) {
-      numbers = db
-        .prepare('SELECT * FROM numbers WHERE group_name = ? AND active = 1')
-        .all(groupName);
+    } else if (resolvedGroupName && resolvedGroupName !== 'all') {
+      numbers = getActiveNumbersByGroup(resolvedGroupName);
     } else {
       numbers = db.prepare('SELECT * FROM numbers WHERE active = 1').all();
     }

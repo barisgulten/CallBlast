@@ -43,7 +43,17 @@ router.get('/', (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 router.post('/', (req, res) => {
   try {
-    const { name, number, audio_file_id, prompt_audio_id, group_name, description, active } = req.body;
+    const {
+      name,
+      number,
+      audio_file_id,
+      prompt_audio_id,
+      group_name,
+      show_caller_id_name,
+      caller_id_name,
+      description,
+      active,
+    } = req.body;
 
     if (!name || !number) {
       return res.status(400).json({ error: 'Tetikleyici adı ve arama numarası gereklidir.' });
@@ -60,15 +70,23 @@ router.post('/', (req, res) => {
       return res.status(400).json({ error: `"${number}" numarası zaten başka bir tetikleyicide tanımlı.` });
     }
 
+    const showNameFlag = show_caller_id_name !== undefined ? (show_caller_id_name ? 1 : 0) : 1;
+    const cleanCallerIdName =
+      caller_id_name && String(caller_id_name).trim()
+        ? String(caller_id_name).trim().slice(0, 40)
+        : null;
+
     const result = db.prepare(`
-      INSERT INTO triggers (name, number, audio_file_id, prompt_audio_id, group_name, description, active)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO triggers (name, number, audio_file_id, prompt_audio_id, group_name, show_caller_id_name, caller_id_name, description, active)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       name.trim(),
-      String(number).trim(),
+      cleanNumber,
       audio_file_id || null,
       prompt_audio_id || null,
       group_name || 'all',
+      showNameFlag,
+      cleanCallerIdName,
       description ? description.trim() : null,
       active !== undefined ? (active ? 1 : 0) : 1
     );
@@ -99,7 +117,17 @@ router.post('/', (req, res) => {
 router.put('/:id', (req, res) => {
   try {
     const { id } = req.params;
-    const { name, number, audio_file_id, prompt_audio_id, group_name, description, active } = req.body;
+    const {
+      name,
+      number,
+      audio_file_id,
+      prompt_audio_id,
+      group_name,
+      show_caller_id_name,
+      caller_id_name,
+      description,
+      active,
+    } = req.body;
 
     const existing = db.prepare('SELECT * FROM triggers WHERE id = ?').get(id);
     if (!existing) {
@@ -119,6 +147,19 @@ router.put('/:id', (req, res) => {
       }
     }
 
+    const nextShowCallerIdName =
+      show_caller_id_name !== undefined
+        ? (show_caller_id_name ? 1 : 0)
+        : (existing.show_caller_id_name !== undefined && existing.show_caller_id_name !== null
+            ? existing.show_caller_id_name
+            : 1);
+    const nextCallerIdName =
+      caller_id_name !== undefined
+        ? (caller_id_name && String(caller_id_name).trim()
+            ? String(caller_id_name).trim().slice(0, 40)
+            : null)
+        : existing.caller_id_name;
+
     db.prepare(`
       UPDATE triggers
       SET name = ?,
@@ -126,6 +167,8 @@ router.put('/:id', (req, res) => {
           audio_file_id = ?,
           prompt_audio_id = ?,
           group_name = ?,
+          show_caller_id_name = ?,
+          caller_id_name = ?,
           description = ?,
           active = ?
       WHERE id = ?
@@ -135,6 +178,8 @@ router.put('/:id', (req, res) => {
       audio_file_id !== undefined ? (audio_file_id || null) : existing.audio_file_id,
       prompt_audio_id !== undefined ? (prompt_audio_id || null) : existing.prompt_audio_id,
       group_name !== undefined ? group_name : existing.group_name,
+      nextShowCallerIdName,
+      nextCallerIdName,
       description !== undefined ? description : existing.description,
       active !== undefined ? (active ? 1 : 0) : existing.active,
       id

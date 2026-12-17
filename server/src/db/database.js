@@ -31,6 +31,20 @@ function initSchema() {
   try {
     db.prepare('ALTER TABLE triggers ADD COLUMN prompt_audio_id INTEGER').run();
   } catch (_) {}
+  try {
+    db.prepare('ALTER TABLE triggers ADD COLUMN show_caller_id_name INTEGER DEFAULT 1').run();
+  } catch (_) {}
+  try {
+    db.prepare('ALTER TABLE triggers ADD COLUMN caller_id_name TEXT').run();
+  } catch (_) {}
+  try {
+    db.prepare(
+      `INSERT OR IGNORE INTO number_groups (number_id, group_name)
+       SELECT id, COALESCE(NULLIF(TRIM(group_name), ''), 'Genel')
+         FROM numbers
+        WHERE NOT EXISTS (SELECT 1 FROM number_groups ng WHERE ng.number_id = numbers.id)`
+    ).run();
+  } catch (_) {}
   logger.info('Database schema initialised');
 }
 
@@ -124,8 +138,10 @@ function seedDefaultNumbers() {
   const count = db.prepare('SELECT COUNT(*) AS count FROM numbers').get().count;
   if (count === 0) {
     const insert = db.prepare('INSERT INTO numbers (name, number, group_name, active) VALUES (?, ?, ?, 1)');
-    insert.run('Dahili 1000', '1000', 'Genel');
-    insert.run('Dahili 1010', '1010', 'Genel');
+    const r1 = insert.run('Dahili 1000', '1000', 'Genel');
+    const r2 = insert.run('Dahili 1010', '1010', 'Genel');
+    setNumberGroups(r1.lastInsertRowid, ['Genel']);
+    setNumberGroups(r2.lastInsertRowid, ['Genel']);
     logger.info('Default numbers seeded (1000, 1010)');
   }
 }
@@ -183,10 +199,132 @@ function updateSettings(settingsObj) {
   updateMany();
 }
 
+/**
+ * Normalize a group or list of groups (array or delimiter-separated string) into
+ * a deduplicated, ordered string array with at least one fallback group.
+ * @param {string|string[]|null|undefined} groupsInput
+ * @param {string} [fallback='Genel']
+ * @returns {string[]}
+ */
+function normalizeGroupsInput(groupsInput, fallback = 'Genel') {
+  const rawList = Array.isArray(groupsInput)
+    ? groupsInput
+    : typeof groupsInput === 'string'
+      ? groupsInput.split(/[|,]/g)
+      : [];
+
+  const seen = new Set();
+  const normalized = [];
+  for (const item of rawList) {
+    const trimmed = String(item || '').trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    normalized.push(trimmed);
+  }
+
+  if (normalized.length === 0) {
+    normalized.push(fallback || 'Genel');
+  }
+  return normalized;
+}
+
+/**
+ * Replace all group memberships for a contact in `number_groups`, sync primary
+ * `numbers.group_name`, and ensure every group exists in `contact_groups`.
+ * @param {number}          numberId
+ * @param {string|string[]} groupsInput
+ * @returns {string[]}
+ */
+function setNumberGroups(numberId, groupsInput) {
+  const groups = normalizeGroupsInput(groupsInput, 'Genel');
+  db.prepare('UPDATE numbers SET group_name = ? WHERE id = ?').run(groups[0], numberId);
+  db.prepare('DELETE FROM number_groups WHERE number_id = ?').run(numberId);
+
+  const insertLink = db.prepare(
+    'INSERT OR IGNORE INTO number_groups (number_id, group_name) VALUES (?, ?)'
+  );
+  const ensureGroup = db.prepare(
+    'INSERT OR IGNORE INTO contact_groups (name) VALUES (?)'
+  );
+
+  for (const groupName of groups) {
+    insertLink.run(numberId, groupName);
+    ensureGroup.run(groupName);
+  }
+
+  return groups;
+}
+
+/**
+ * Attach `groups: string[]` to each number row in a single batched query.
+ * @param {object[]} rows
+ * @returns {object[]}
+ */
+function attachGroupsToNumbers(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+
+  const ids = rows.map((r) => r.id).filter((id) => id !== undefined && id !== null);
+  const groupsById = new Map();
+
+  if (ids.length > 0) {
+    const placeholders = ids.map(() => '?').join(',');
+    const linkRows = db
+      .prepare(
+        `SELECT number_id, group_name
+           FROM number_groups
+          WHERE number_id IN (${placeholders})
+          ORDER BY rowid ASC`
+      )
+      .all(...ids);
+
+    for (const lr of linkRows) {
+      if (!groupsById.has(lr.number_id)) {
+        groupsById.set(lr.number_id, []);
+      }
+      groupsById.get(lr.number_id).push(lr.group_name);
+    }
+  }
+
+  return rows.map((row) => {
+    const assigned = groupsById.get(row.id);
+    const groups =
+      assigned && assigned.length > 0
+        ? assigned
+        : [row.group_name && String(row.group_name).trim() ? row.group_name.trim() : 'Genel'];
+    return {
+      ...row,
+      group_name: groups[0],
+      groups,
+    };
+  });
+}
+
+/**
+ * Return distinct active contact rows belonging to a given group.
+ * @param {string} groupName
+ * @returns {object[]}
+ */
+function getActiveNumbersByGroup(groupName) {
+  return db
+    .prepare(
+      `SELECT DISTINCT n.*
+         FROM numbers n
+         LEFT JOIN number_groups ng ON ng.number_id = n.id
+        WHERE (n.active = 1 OR n.active IS NULL)
+          AND (ng.group_name = ? OR n.group_name = ?)
+        ORDER BY n.name`
+    )
+    .all(groupName, groupName);
+}
+
 module.exports = {
   db,
   initDatabase,
   getSetting,
   getAllSettings,
   updateSettings,
+  normalizeGroupsInput,
+  setNumberGroups,
+  attachGroupsToNumbers,
+  getActiveNumbersByGroup,
 };

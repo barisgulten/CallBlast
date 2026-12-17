@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { v4: uuidv4 } = require('uuid');
-const { db, getSetting } = require('../db/database');
+const { db, getSetting, getActiveNumbersByGroup } = require('../db/database');
 const config = require('../config');
 const asterisk = require('./asterisk');
 const logger = require('../utils/logger');
@@ -77,7 +77,7 @@ function getAudioDurationSeconds(filename) {
  * @param {string}   triggerSource  Username or channel that triggered the blast
  * @returns {Promise<object>}       Initial blast status
  */
-async function startBlast(audioFile, numbers, triggerType, triggerSource, customCallerId = null) {
+async function startBlast(audioFile, numbers, triggerType, triggerSource, customCallerId = null, customCallerIdName = null) {
   const blastId = uuidv4();
   const callerIdSetting = customCallerId || getSetting('caller_id') || getSetting('trigger_number') || (config.cucm && config.cucm.triggerNumber) || '5555';
   const maxConcurrent = parseInt(getSetting('max_concurrent_calls') || '50', 10);
@@ -153,7 +153,7 @@ async function startBlast(audioFile, numbers, triggerType, triggerSource, custom
   // For simplicity we originate all now and let Asterisk queue them.
   // A production system may want back-pressure / semaphore logic.
   for (const batch of batches) {
-    await originateBatch(state, batch, callerIdSetting);
+    await originateBatch(state, batch, callerIdSetting, customCallerIdName);
   }
 
   if (state.status === 'in_progress') {
@@ -173,14 +173,15 @@ async function startBlast(audioFile, numbers, triggerType, triggerSource, custom
 /**
  * Originate a batch of calls.
  */
-async function originateBatch(state, numbers, callerId) {
+async function originateBatch(state, numbers, callerId, callerIdName = null) {
   for (const num of numbers) {
     try {
       const channel = await asterisk.originateCall(
         num.number,
         callerId,
         state.blastId,
-        state.ringTimeoutSec
+        state.ringTimeoutSec,
+        callerIdName
       );
 
       state.channels.set(channel.id, {
@@ -775,7 +776,7 @@ async function handleSipTrigger(event, channel) {
 
     // Numbers filtered by this trigger's target group
     if (trigger.group_name && trigger.group_name !== 'all') {
-      numbers = db.prepare('SELECT * FROM numbers WHERE group_name = ? AND (active = 1 OR active IS NULL)').all(trigger.group_name);
+      numbers = getActiveNumbersByGroup(trigger.group_name);
     }
     // If targeted group has no numbers, fall back to all active numbers
     if (!numbers || numbers.length === 0) {
@@ -859,10 +860,14 @@ async function handleSipTrigger(event, channel) {
 
   const triggerSource = `${callerNumber} ➔ ${triggerTitle} (${dialedExten || 'SIP'})`;
   const callerIdToSend = (trigger && trigger.number) || dialedExten || '5555';
+  const showCallerIdName = trigger ? trigger.show_caller_id_name !== 0 : true;
+  const callerIdNameToSend = showCallerIdName
+    ? ((trigger && trigger.caller_id_name && String(trigger.caller_id_name).trim()) || triggerTitle)
+    : null;
 
   // 1. Start target blast concurrently in the background
   try {
-    startBlast(audioFile, numbers, 'sip', triggerSource, callerIdToSend).catch((blastErr) => {
+    startBlast(audioFile, numbers, 'sip', triggerSource, callerIdToSend, callerIdNameToSend).catch((blastErr) => {
       logger.error(`SIP trigger blast failed: ${blastErr.message}`);
     });
   } catch (err) {

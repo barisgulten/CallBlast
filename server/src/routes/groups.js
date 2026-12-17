@@ -22,9 +22,9 @@ router.get('/', (req, res) => {
         g.name,
         g.description,
         g.created_at,
-        COUNT(n.id) AS member_count
+        COUNT(DISTINCT ng.number_id) AS member_count
       FROM contact_groups g
-      LEFT JOIN numbers n ON g.name = n.group_name
+      LEFT JOIN number_groups ng ON g.name = ng.group_name
       GROUP BY g.id, g.name
       ORDER BY g.name ASC
     `).all();
@@ -83,12 +83,41 @@ router.delete('/:id', (req, res) => {
       return res.status(404).json({ error: 'Grup bulunamadı.' });
     }
 
-    // Move any numbers in this group to 'Genel'
-    db.prepare("UPDATE numbers SET group_name = 'Genel' WHERE group_name = ?").run(group.name);
-    // Update any triggers targeting this group to 'all'
-    db.prepare("UPDATE triggers SET group_name = 'all' WHERE group_name = ?").run(group.name);
+    db.transaction(() => {
+      const affectedIds = db
+        .prepare(
+          `SELECT number_id AS id FROM number_groups WHERE group_name = ?
+           UNION
+           SELECT id FROM numbers WHERE group_name = ?`
+        )
+        .all(group.name, group.name)
+        .map((r) => r.id);
 
-    db.prepare('DELETE FROM contact_groups WHERE id = ?').run(id);
+      db.prepare('DELETE FROM number_groups WHERE group_name = ?').run(group.name);
+
+      const selectRemaining = db.prepare(
+        'SELECT group_name FROM number_groups WHERE number_id = ? ORDER BY rowid ASC'
+      );
+      const insertFallback = db.prepare(
+        "INSERT OR IGNORE INTO number_groups (number_id, group_name) VALUES (?, 'Genel')"
+      );
+      const updatePrimary = db.prepare('UPDATE numbers SET group_name = ? WHERE id = ?');
+
+      for (const numberId of affectedIds) {
+        const remaining = selectRemaining.all(numberId);
+        if (remaining.length === 0) {
+          insertFallback.run(numberId);
+          updatePrimary.run('Genel', numberId);
+        } else {
+          updatePrimary.run(remaining[0].group_name, numberId);
+        }
+      }
+
+      // Update any triggers targeting this group to 'all'
+      db.prepare("UPDATE triggers SET group_name = 'all' WHERE group_name = ?").run(group.name);
+
+      db.prepare('DELETE FROM contact_groups WHERE id = ?').run(id);
+    })();
     logger.info(`Contact group deleted: ${group.name} (id ${id})`);
     return res.json({ message: `"${group.name}" grubu silindi.` });
   } catch (err) {
